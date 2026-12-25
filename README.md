@@ -1,20 +1,13 @@
 # swift-mental-poker-toolkit
 
-Fair card games between players who do not trust each other, without a server. For iOS 17, Mac
-Catalyst 17 and macOS 14.
+Shuffles and deals cards between players who do not trust each other, without a dealer or a server
+([mental poker](https://en.wikipedia.org/wiki/Mental_poker)). Nobody knows the order of the deck, and
+nobody can look at the cards of others. For iOS 17, Mac Catalyst 17 and macOS 14.
 
-The package has two libraries:
-
-* **MentalPokerToolkit** shuffles and deals cards with commutative encryption, so that nobody knows
-  the order of the deck and nobody can look at the cards of others
-  ([mental poker](https://en.wikipedia.org/wiki/Mental_poker)). It is the Swift version of
-  [mental-poker-toolkit](https://github.com/predatorray/mental-poker-toolkit).
-* **MentalPokerNetwork** lets the devices of a match agree on one order of all moves. It connects them
-  with Game Center, and elects one of them to put the messages in order. If that device leaves,
-  another one takes over. This is the [Raft](https://raft.github.io) algorithm, as in
-  [dandelion-mesh](https://github.com/predatorray/dandelion-mesh).
-
-You can use either one without the other.
+This is the Swift version of [mental-poker-toolkit](https://github.com/predatorray/mental-poker-toolkit).
+It only does the cryptography. How the players exchange their messages is up to you;
+[swift-dandelion-mesh](https://github.com/predatorray/swift-dandelion-mesh) can do that over Game
+Center.
 
 ## Installation
 
@@ -76,76 +69,11 @@ off the main actor.
 The cipher also does not hide whether a number is a square modulo the primes. If that matters, use
 only squares as the numbers of the cards.
 
-## Playing over Game Center
+### What it does not check
 
-```swift
-import MentalPokerNetwork
-
-enum Move: Codable, Sendable {
-    case discard(tile: Int)
-    case key(position: Int, exponent: String)
-}
-
-// As soon as GameKit gives you the match
-let transport = GameKitTransport(match: match)
-let mesh = Mesh<Move>(transport: transport, playerCount: transport.playerCount)
-await mesh.start()
-
-for await event in mesh.events {
-    switch event {
-    case .ready(let players): game.seat(players)  // the same order on every device
-    case .message(let message): game.apply(message.content, by: message.sender)
-    default: break
-    }
-}
-```
-
-Elsewhere, for example when the player taps a tile:
-
-```swift
-try await mesh.send(.discard(tile: 12))                             // to everybody
-try await mesh.send(.key(position: 3, exponent: "2f…"), to: player) // encrypted, for one player
-```
-
-Every device gets the same messages in the same order, each exactly once, including its own. So change
-the state of the game only when a message arrives, and all devices have the same state.
-
-Players have a `PeerID`, which is the same on every device. The `gamePlayerID` of GameKit is not: it
-can differ from device to device. To get the Game Center player for a name or a picture:
-
-```swift
-if let name = await mesh.transportName(of: peer), let player = transport.player(named: name) { … }
-```
-
-### When players leave
-
-`MeshConfiguration.quorum` decides what happens:
-
-* `.allPlayers` (default): the match goes on while more than half of all players are connected, and
-  waits otherwise. Two devices never disagree.
-* `.remainingPlayers`: the match goes on without whoever loses the connection, down to the last player.
-  Those who left cannot come back. If the network breaks so that the devices do not agree on who has
-  left, groups of players can go on separately.
-
-GameKit reconnects lost players only in matches of two.
-
-### What it protects against
-
-Messages are signed, so nobody can write or change them in the name of someone else, not even the
-leader. Private messages are encrypted for their recipient. The keys are made for one match.
-
-Raft expects the devices to run the real app, though. With a modified one, a player can stop the match,
-and as the leader hold back messages or show different players a different order. Games can notice the
-last by comparing a hash of their state now and then.
-
-## Other networks
-
-`Mesh` works with everything that implements the `Transport` protocol. `InMemoryTransport` connects
-players inside one process, for tests, previews and games against bots:
-
-```swift
-let transports = InMemoryTransport.connected(count: 4)
-```
+A player with a modified app can swap or duplicate cards while shuffling, because the players do not
+prove that they shuffled honestly. To notice that, let everybody publish all keys when the deal is over,
+and check that the deck had every card once.
 
 ## Development
 
@@ -153,4 +81,4 @@ let transports = InMemoryTransport.connected(count: 4)
 swift test
 ```
 
-This also works on Linux, except for `GameKitTransport`.
+This also works on Linux.
